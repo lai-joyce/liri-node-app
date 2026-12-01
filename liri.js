@@ -1,160 +1,135 @@
-var Twitter = require("twitter");
-var Spotify = require("node-spotify-api");
-var request = require("request");
-var fs = require("fs");
+const { TwitterApi } = require("twitter-api-v2");
+const fs = require("fs");
 
-var apiKeys = require("./keys.js");
+const apiKeys = require("./keys.js");
 
-// console.log(apiKeys);
+const twitterClient = new TwitterApi({
+  appKey: apiKeys.twitterKeys.consumer_key,
+  appSecret: apiKeys.twitterKeys.consumer_secret,
+  accessToken: apiKeys.twitterKeys.access_token_key,
+  accessSecret: apiKeys.twitterKeys.access_token_secret,
+});
 
-var twitterClient = new Twitter(apiKeys.twitterKeys);
-var spotifyClient = new Spotify(apiKeys.spotifyKeys);
+const params = process.argv;
 
-var params = process.argv;
-
-// var action = process.argv[2];
-// var song = process.argv[3];
-
-// var runAction = function() {
-
-	switch(params[2]) {
-		case "my-tweets":
-
-		getTweets(); 
-
-		break;
-
-		case "spotify-this-song":
-
-		spotifyIt(params.slice(3).join(" "));
-
-		break;
-
-		case "movie-this":
-
-		grabMovieInfo(params.slice(3).join(" "));
-
-		break;
-
-		case "do-what-it-says":
-
-		followTheText();
-
-		break;
-	}
-
-// }
-
-
-
-
-function getTweets() {
-
-	twitterClient.get('statuses/user_timeline', { screen_name: 'dovesnunicorns', count: 20 }, 
-		function(error, tweets, response) {
-			if (!error) {
-				for (var i = 0; i < tweets.length; i++ ) {
-					console.log(tweets[i].text);
-					console.log(tweets[i].created_at)
-
-						// console.log(tweets);
-					}
-
-				}
-				else {
-					console.log("ERROR: " + error);
-				}
-			});
+switch (params[2]) {
+  case "my-tweets":
+    getTweets();
+    break;
+  case "spotify-this-song":
+    spotifyIt(params.slice(3).join(" "));
+    break;
+  case "movie-this":
+    grabMovieInfo(params.slice(3).join(" "));
+    break;
+  case "do-what-it-says":
+    followTheText();
+    break;
 }
 
-function spotifyIt(song) {
-
-
-// 	for (var i = 3; i < params.length; i++) {
-
-//   // Build a string with the arguments.
-//   song = song + " " + params[i];
-
-// }
-
-	// song = params.slice(3).join(" ");
-
-		// console.log("this song is : " + song)
-		
-		if(!song) song = "The Sign Ace of Base";
-	// }
-	// console.log(song)
-
-	spotifyClient.search({ type: 'track', query: song }, function(err, data) {
-		
-		// console.log(JSON.stringify(data, null, 2));
-		if ( err ) {
-			console.log('Error occurred: ' + err);
-	        return;  //from spotify npm docs
-	    }
-
-	    else{
-	    	var songInfo = data.tracks.items[0];
-	    	var songResult = console.log(songInfo.artists[0].name)
-	    	console.log(songInfo.name)
-	    	console.log(songInfo.album.name)
-	    	console.log(songInfo.preview_url)
-	    // console.log(songResult);
-	};
-});
+async function getTweets() {
+  try {
+    const timeline = await twitterClient.v1.userTimelineByUsername(
+      "dovesnunicorns",
+      { count: 20 }
+    );
+    for (const tweet of timeline.tweets) {
+      console.log(tweet.text);
+      console.log(tweet.created_at);
+    }
+  } catch (error) {
+    console.log("ERROR: " + error);
+  }
 }
 
-function grabMovieInfo(movie) {
-	// var movieName = process.argv[3];
-	// movie = params.slice(3).join(" ");
-	if(!movie) movie = "Mr. Nobody";
+async function getSpotifyToken() {
+  const id = apiKeys.spotifyKeys.id;
+  const secret = apiKeys.spotifyKeys.secret;
+  const auth = Buffer.from(`${id}:${secret}`).toString("base64");
+  const response = await fetch("https://accounts.spotify.com/api/token", {
+    method: "POST",
+    headers: {
+      Authorization: `Basic ${auth}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: "grant_type=client_credentials",
+  });
+  if (!response.ok) {
+    throw new Error(`Spotify auth failed: ${response.status}`);
+  }
+  const data = await response.json();
+  return data.access_token;
+}
 
-	var queryUrl = "http://www.omdbapi.com/?t=" + movie + "&y=&plot=short&apikey=40e9cece";
+async function spotifyIt(song) {
+  if (!song) song = "The Sign Ace of Base";
 
-// console.log(queryUrl);
+  try {
+    const token = await getSpotifyToken();
+    const url =
+      "https://api.spotify.com/v1/search?type=track&q=" +
+      encodeURIComponent(song);
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) {
+      console.log("Error occurred: Spotify search failed");
+      return;
+    }
+    const data = await response.json();
+    const songInfo = data.tracks && data.tracks.items && data.tracks.items[0];
+    if (!songInfo) {
+      console.log("No tracks found.");
+      return;
+    }
+    console.log(songInfo.artists[0].name);
+    console.log(songInfo.name);
+    console.log(songInfo.album.name);
+    console.log(songInfo.preview_url);
+  } catch (err) {
+    console.log("Error occurred: " + err);
+  }
+}
 
-request(queryUrl, function(error, response, body) {
-	// console.log(JSON.parse(body));
+async function grabMovieInfo(movie) {
+  if (!movie) movie = "Mr. Nobody";
 
-	if (!error && response.statusCode === 200) {
+  const queryUrl =
+    "https://www.omdbapi.com/?t=" +
+    encodeURIComponent(movie) +
+    "&y=&plot=short&apikey=40e9cece";
 
-		console.log("Movie: " + JSON.parse(body).Title);
-		console.log("Release Year: " + JSON.parse(body).Year);
-		console.log("IMDB Rating: " + JSON.parse(body).imdbRating);
-		console.log("Rotten Tomatoes Rating: " + JSON.parse(body).Ratings[1].Value);
-		console.log("Country Produced: " + JSON.parse(body).Country);
-		console.log("Language: " + JSON.parse(body).Language);
-		console.log("Plot: " + JSON.parse(body).Plot);
-		console.log("Actors: " + JSON.parse(body).Actors);
-
-	}
-});
+  try {
+    const response = await fetch(queryUrl);
+    if (!response.ok) return;
+    const body = await response.json();
+    console.log("Movie: " + body.Title);
+    console.log("Release Year: " + body.Year);
+    console.log("IMDB Rating: " + body.imdbRating);
+    if (body.Ratings && body.Ratings[1]) {
+      console.log("Rotten Tomatoes Rating: " + body.Ratings[1].Value);
+    }
+    console.log("Country Produced: " + body.Country);
+    console.log("Language: " + body.Language);
+    console.log("Plot: " + body.Plot);
+    console.log("Actors: " + body.Actors);
+  } catch (error) {
+    console.log("ERROR: " + error);
+  }
 }
 
 function followTheText() {
+  fs.readFile("random.txt", "utf8", function (error, data) {
+    if (error) {
+      return console.log(error);
+    }
 
-	fs.readFile("random.txt", "utf8", function(error, data) {
+    const dataArr = data.split(",");
 
-		if (error) {
-			return console.log(error);
-		}
-
-		// console.log(data);
-
-		var dataArr = data.split(",");
-
-		// console.log(dataArr);
-
-
-		
-		if (dataArr[0] === "spotify-this-song") {
-			spotifyIt(dataArr[1]);
-		}
-		
-		else {
-			grabMovieInfo(dataArr[1]);
-		}
-		
-
-	});
+    if (dataArr[0] === "spotify-this-song") {
+      spotifyIt(dataArr[1]);
+    } else {
+      grabMovieInfo(dataArr[1]);
+    }
+  });
 }
